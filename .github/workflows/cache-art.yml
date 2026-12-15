@@ -1,0 +1,45 @@
+name: Cache public portfolio thumbnails
+on:
+  push:
+    paths:
+      - index.html
+      - .github/workflows/cache-art.yml
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  cache:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download and validate thumbnails
+        run: |
+          python - <<'PY'
+          import re, pathlib, urllib.request, concurrent.futures
+          html=pathlib.Path('index.html').read_text()
+          ids=set(re.findall(r'assets/yt-([\w-]{11})\.jpg',html))
+          pathlib.Path('assets').mkdir(exist_ok=True)
+          def get(i):
+              p=pathlib.Path('assets/yt-'+i+'.jpg')
+              if p.exists(): return
+              for host in ['https://i.ytimg.com/vi/','https://img.youtube.com/vi/']:
+                  try:
+                      req=urllib.request.Request(host+i+'/hqdefault.jpg',headers={'User-Agent':'Mozilla/5.0'})
+                      with urllib.request.urlopen(req,timeout=12) as r: b=r.read()
+                      if b[:2]==b'\xff\xd8' and len(b)>3000:
+                          p.write_bytes(b); print('OK',i); return
+                  except Exception as e: print(i,str(e))
+              print('MISSING',i)
+          with concurrent.futures.ThreadPoolExecutor(max_workers=6) as e: list(e.map(get,ids))
+          print('Cached',sum(pathlib.Path('assets/yt-'+i+'.jpg').exists() for i in ids),'of',len(ids))
+          PY
+      - name: Save assets
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add assets/
+          if ! git diff --cached --quiet; then
+            git commit -m "Cache verified JPEG thumbnails"
+            git push
+          fi
